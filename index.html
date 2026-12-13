@@ -21,7 +21,14 @@ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const f=document.getElementById('f'), w=document.getElementById('w'), msg=document.getElementById('msg');
 const read=()=>{try{return localStorage.getItem(STORE)}catch(e){return null}};
 const keep=v=>{try{v?localStorage.setItem(STORE,v):localStorage.removeItem(STORE)}catch(e){}};
-const load=async file=>{const r=await fetch(file+'.bin',{cache:'no-cache'});if(!r.ok)throw new Error('net');return new Uint8Array(await r.arrayBuffer())};
+const load=async(file,onPart)=>{
+  const r=await fetch(file+'.bin',{cache:'no-cache'});if(!r.ok)throw new Error('net');
+  const total=+r.headers.get('content-length');
+  if(!onPart||!total||!r.body)return new Uint8Array(await r.arrayBuffer());
+  const reader=r.body.getReader(),parts=[];let got=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;onPart(Math.min(99,Math.round(got/total*100)))}
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+};
 const unseal=(key,box)=>crypto.subtle.decrypt({name:'AES-GCM',iv:box.subarray(0,12)},key,box.subarray(12));
 const importKey=raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
 async function derive(word){
@@ -39,7 +46,20 @@ async function show(raw,box){
   media.sort((a,b)=>(a[2]==='mp4')-(b[2]==='mp4'));   /* poster first, video after */
   for(const [attr,file,ext] of media){
     const node=document.querySelector('[data-locked-'+attr+'="'+file+'"]');
-    try{node.setAttribute(attr,URL.createObjectURL(new Blob([await unseal(key,await load(file))],{type:ext==='mp4'?'video/mp4':'image/jpeg'})))}catch(e){}
+    const put=async onPart=>node.setAttribute(attr,URL.createObjectURL(new Blob([await unseal(key,await load(file,onPart))],{type:ext==='mp4'?'video/mp4':'image/jpeg'})));
+    if(ext!=='mp4'){try{await put()}catch(e){}continue}
+    const note=document.createElement('p');      /* video is downloaded whole, so say what is going on */
+    note.setAttribute('role','status');note.style.cssText='text-align:center;font-size:14px;margin:8px 0';
+    node.after(note);
+    const get=async()=>{
+      note.onclick=null;note.textContent='Видео загружается…';
+      try{
+        await put(part=>note.textContent='Видео загружается… '+part+'%');
+        note.textContent='';
+      }catch(e){note.textContent='Видео не загрузилось. Нажмите сюда, чтобы попробовать ещё раз.';note.onclick=get}
+    };
+    node.onerror=()=>note.textContent='Видео не играет здесь. Откройте эту страницу в Safari или Chrome.';
+    get();
   }
 }
 (async()=>{
