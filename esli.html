@@ -545,5 +545,85 @@ if(player){const p=document.createElement('p');p.id='twhint';p.textContent='👆
 window.__tap={words:()=>segments(document.body).text.match(WORD)||[],key,has:w=>key(w) in DICT};
 })();
 </script><!--tap:end-->
+<!--save:start--><script>/* keeps a student's answers on their own phone: the order of tasks comes from a saved seed,
+   and the taps made so far are replayed when the page is opened again */
+(()=>{
+const tasks=document.querySelector('#tasks'),cards=document.querySelector('#cards');
+if(!tasks||typeof start!=='function')return;
+const NAME='tw-progress:'+document.title,random=Math.random;
+const newSeed=()=>Math.floor(random()*2**31);
+let S=null;try{S=JSON.parse(localStorage.getItem(NAME))}catch(e){}
+if(!S||S.v!==1)S={v:1,seed:newSeed(),log:[],cards:null};
+const save=()=>{try{localStorage.setItem(NAME,JSON.stringify(S))}catch(e){}};
+/* small seeded generator (mulberry32); every task gets its own, so one task never moves another */
+const rng=str=>{let a=2166136261;for(const c of str)a=Math.imul(a^c.charCodeAt(0),16777619);
+  return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}};
+let gen={};
+const boxRng=id=>gen[id]||(gen[id]=rng(S.seed+':'+id));
+const boxOf=e=>{const b=e.closest('[id]');return b&&/^t\d+$/.test(b.id)?b:null};
+function restart(){gen={};Math.random=rng(S.seed+':start');try{start()}finally{Math.random=random}}
+
+/* replay */
+let replaying=true;
+restart();
+const kept=[],broken=new Set();
+for(const e of S.log){
+  if(broken.has(e.b))continue;
+  const box=document.getElementById(e.b),b=box&&box.querySelectorAll('button')[e.n];
+  if(!b||b.textContent!==e.t){broken.add(e.b);continue} /* the lesson has changed since */
+  const inp=box.querySelector('input');if(inp&&e.x!==undefined)inp.value=e.x;
+  Math.random=boxRng(e.b);try{b.click()}finally{Math.random=random}
+  kept.push(e);
+}
+S.log=kept;replaying=false;save();
+
+/* record */
+function record(box,b){
+  const inp=box.querySelector('input'),e={b:box.id,n:[...box.querySelectorAll('button')].indexOf(b),t:b.textContent};
+  if(inp)e.x=inp.value;
+  S.log.push(e);save();
+}
+tasks.addEventListener('click',ev=>{
+  if(replaying)return;
+  const b=ev.target.closest('button');if(!b||b.disabled)return;
+  if(b.id==='reset'){S.seed=newSeed();S.log=[];save();gen={};Math.random=rng(S.seed+':start');note();return}
+  const box=boxOf(b);if(!box||b.closest('.keys'))return;
+  Math.random=boxRng(box.id);record(box,b);
+},true);
+tasks.addEventListener('click',()=>{Math.random=random});
+tasks.addEventListener('keydown',ev=>{
+  if(ev.key!=='Enter'||ev.target.tagName!=='INPUT')return;
+  const box=boxOf(ev.target),b=box&&[...box.querySelectorAll('button.main')].find(x=>x.textContent==='Проверить');
+  if(b&&!b.disabled)record(box,b);
+},true);
+
+/* note above the tasks */
+const line=document.createElement('p');line.id='twsave';line.className='lead';
+(document.getElementById('list')||tasks.querySelector('.card'))?.before(line);
+function note(){
+  line.textContent='💾 Ответы сохраняются на этом телефоне: можно выйти и вернуться.';
+  if(!S.log.length)return;
+  const go=document.createElement('button');go.type='button';go.textContent='Продолжить с того места';go.style.cssText='display:block;margin:10px auto 0';
+  go.onclick=ev=>{ev.stopPropagation();const id=Object.keys(score).sort((a,b)=>a.slice(1)-b.slice(1)).find(k=>score[k].done<score[k].max);
+    (id?document.getElementById(id):document.getElementById('total')).scrollIntoView({block:'start'})};
+  line.append(go);
+}
+note();
+
+/* flashcards */
+if(cards&&typeof CARDS!=='undefined'){
+  const sig=CARDS.map(c=>c[0]).join('|'),dir=cards.querySelector('#dirBtn'),inner=cards.querySelector('.flip .in');
+  const c=S.cards;
+  if(c&&c.sig===sig){deck=c.deck.map(i=>CARDS[i]);known=c.known;ruFirst=c.ru;if(ruFirst)dir.textContent='Сначала турецкий';showCard()}
+  /* a new card must not turn back slowly, or its answer shows for a moment */
+  cards.addEventListener('click',ev=>{if(ev.target.closest('#know,#again,#shuffleBtn,#dirBtn'))inner.style.transition='none'},true);
+  cards.addEventListener('click',ev=>{
+    if(!ev.target.closest('#know,#again,#shuffleBtn,#dirBtn'))return;
+    void inner.offsetWidth;inner.style.transition='';
+    S.cards={sig,deck:deck.map(x=>CARDS.indexOf(x)),known,ru:ruFirst};save();
+  });
+}
+})();
+</script><!--save:end-->
 </body>
 </html>
