@@ -13,12 +13,12 @@ button{border:0;background:#f0c02f;font-weight:900;margin-top:10px;cursor:pointe
 </style></head><body>
 <form id="f" hidden><span class="brand">ТУРЕЦКИЙ С МЕРЬЕМ</span><p>Введите кодовое слово</p>
 <input id="w" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Кодовое слово">
-<button>Открыть</button><p id="msg" role="status"></p></form>
+<button>Открыть</button><p id="msg" role="status"></p><div id="bar" style="height:7px;background:#2a252226;border-radius:4px;margin-top:6px;overflow:hidden"><i id="bari" style="display:block;height:100%;width:0;background:#f0c02f;transition:width .25s"></i></div></form>
 <script>
 (()=>{
 const NAME="ki.html", SALT="8UrU9qphHWeur9XzUEkyFw==", ITER=600000, PASS='tr-pass';
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-const f=document.getElementById('f'), w=document.getElementById('w'), msg=document.getElementById('msg');
+const f=document.getElementById('f'), w=document.getElementById('w'), msg=document.getElementById('msg'), bari=document.getElementById('bari');
 const load=async(file,onPart)=>{
   const r=await fetch(file+'.bin',{cache:'no-cache'});if(!r.ok)throw new Error('net');
   const total=+r.headers.get('content-length');
@@ -38,24 +38,29 @@ async function show(raw,box){
   const key=await importKey(raw);
   let html=new TextDecoder().decode(await unseal(key,box));   /* wrong word throws here */
   const media=[];
-  html=html.replace(/\b(src|poster)="([\w-]+\.(mp4|jpg))"/g,(m,attr,file,ext)=>{media.push([attr,file,ext]);return 'data-locked-'+attr+'="'+file+'"'});
+  html=html.replace(/\b(src|poster)="([\w-]+\.(mp4|jpg|mp3))"/g,(m,attr,file,ext)=>{media.push([attr,file,ext]);return 'data-locked-'+attr+'="'+file+'"'});
   document.open();document.write(html);document.close();
   window.__trLoad=async file=>new Uint8Array(await unseal(key,await load(file)));   /* other files of this page (dictionary recordings) */
   if(NAME==='index.html')document.addEventListener('click',e=>{   /* one-time pass: from the list to a lesson the word is not asked twice */
     if(e.target.closest&&e.target.closest('a[href$=".html"]'))try{sessionStorage.setItem(PASS,btoa(String.fromCharCode(...raw)))}catch(x){}
   },true);
-  media.sort((a,b)=>(a[2]==='mp4')-(b[2]==='mp4'));   /* poster first, video after */
-  for(const [attr,file,ext] of media){
-    const node=document.querySelector('[data-locked-'+attr+'="'+file+'"]');
-    const put=async onPart=>node.setAttribute(attr,URL.createObjectURL(new Blob([await unseal(key,await load(file,onPart))],{type:ext==='mp4'?'video/mp4':'image/jpeg'})));
-    if(ext!=='mp4'){try{await put()}catch(e){}continue}
+  const rank={jpg:0,mp3:1,mp4:2}, mime={jpg:'image/jpeg',mp3:'audio/mpeg',mp4:'video/mp4'};
+  const seen=new Set(), list=media.filter(([a,fl])=>{const k=a+fl;if(seen.has(k))return false;seen.add(k);return true}).sort((a,b)=>rank[a[2]]-rank[b[2]]);
+  const nodesOf=(attr,file)=>[...document.querySelectorAll('[data-locked-'+attr+'="'+file+'"]')];
+  const fetchBlob=async(file,ext,onPart)=>URL.createObjectURL(new Blob([await unseal(key,await load(file,onPart))],{type:mime[ext]}));
+  const small=list.filter(m=>m[2]!=='mp4'); let idx=0;   /* pictures and sound: four at a time, they appear as they arrive */
+  const worker=async()=>{for(;;){const m=small[idx++];if(!m)return;const [attr,file,ext]=m;try{const u=await fetchBlob(file,ext);nodesOf(attr,file).forEach(n=>n.setAttribute(attr,u))}catch(e){}}};
+  await Promise.all([worker(),worker(),worker(),worker()]);
+  for(const [attr,file,ext] of list.filter(m=>m[2]==='mp4')){
+    const node=nodesOf(attr,file)[0]; if(!node)continue;
     const note=document.createElement('p');      /* video is downloaded whole, so say what is going on */
     note.setAttribute('role','status');note.style.cssText='text-align:center;font-size:14px;margin:8px 0';
     node.after(note);
     const get=async()=>{
       note.onclick=null;note.textContent='Видео загружается…';
       try{
-        await put(part=>note.textContent='Видео загружается… '+part+'%');
+        const u=await fetchBlob(file,ext,part=>note.textContent='Видео загружается… '+part+'%');
+        nodesOf(attr,file).forEach(n=>n.setAttribute(attr,u));
         note.textContent='';
       }catch(e){note.textContent='Видео не загрузилось. Нажмите сюда, чтобы попробовать ещё раз.';note.onclick=get}
     };
@@ -64,17 +69,21 @@ async function show(raw,box){
   }
 }
 (async()=>{
-  const pending=load(NAME);pending.catch(()=>{});   /* the window shows at once, the page downloads meanwhile */
+  let pct=0,waiting=false;
+  const upd=()=>{bari.style.width=pct+'%';if(waiting)msg.textContent=pct<100?'Страница загружается… '+pct+'%':'Открываю…'};
+  const pending=load(NAME,p=>{pct=p;upd()});pending.then(()=>{pct=100;upd()},()=>{});   /* the window shows at once, the page downloads meanwhile */
   let pass=null;
   try{localStorage.removeItem('tr-key');pass=sessionStorage.getItem(PASS);sessionStorage.removeItem(PASS)}catch(e){}
-  if(pass){try{await show(bytes(pass),await pending);return}catch(e){}}
+  if(pass){f.hidden=false;w.style.display='none';f.querySelector('button').style.display='none';waiting=true;upd();if(pct===0)msg.textContent='Страница загружается…';
+    try{await show(bytes(pass),await pending);return}catch(e){}
+    waiting=false;msg.textContent='';w.style.display='';f.querySelector('button').style.display=''}
   f.hidden=false;w.focus();
   f.onsubmit=async e=>{
     e.preventDefault();if(!w.value.trim())return;
-    msg.textContent='Открываю…';
+    waiting=true;upd();if(pct===0)msg.textContent='Страница загружается…';
     let box;
     try{box=await pending}catch(err){msg.textContent='Страница не загрузилась. Обновите её.';return}
-    try{await show(await derive(w.value),box)}catch(err){msg.textContent='Слово не подходит.'}
+    try{await show(await derive(w.value),box)}catch(err){msg.textContent='Слово не подходит.';waiting=false}
   };
 })();
 })();
