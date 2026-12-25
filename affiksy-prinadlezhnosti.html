@@ -40,6 +40,7 @@ async function show(raw,box){
   const media=[];
   html=html.replace(/\b(src|poster)="([\w-]+\.(mp4|jpg))"/g,(m,attr,file,ext)=>{media.push([attr,file,ext]);return 'data-locked-'+attr+'="'+file+'"'});
   document.open();document.write(html);document.close();
+  window.__trLoad=async file=>new Uint8Array(await unseal(key,await load(file)));   /* other files of this page (dictionary recordings) */
   if(NAME==='index.html')document.addEventListener('click',e=>{   /* one-time pass: from the list to a lesson the word is not asked twice */
     if(e.target.closest&&e.target.closest('a[href$=".html"]'))try{sessionStorage.setItem(PASS,btoa(String.fromCharCode(...raw)))}catch(x){}
   },true);
