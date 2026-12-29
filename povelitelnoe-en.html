@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turkish with Meryem</title>
+<style>
+body{margin:0;background:#262d3b;color:#2a2522;font-family:Montserrat,system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+form{background:#e6dbc3;border-radius:16px;padding:26px 20px;width:100%;max-width:340px;text-align:center;box-shadow:0 8px 22px rgba(0,0,0,.4)}
+.brand{display:inline-block;background:#f0c02f;font-weight:900;font-size:12px;letter-spacing:.12em;padding:6px 10px}
+p{font-weight:600;margin:18px 0 12px}
+input,button{width:100%;box-sizing:border-box;font:inherit;font-size:18px;border-radius:10px;padding:12px}
+input{border:2px solid #2a2522;background:#fff;text-align:center}
+button{border:0;background:#f0c02f;font-weight:900;margin-top:10px;cursor:pointer}
+#msg{min-height:20px;color:#b3283a;margin:12px 0 0;font-size:14px}
+</style></head><body>
+<form id="f" hidden><span class="brand">TURKISH WITH MERYEM</span><p>Enter the code word</p>
+<input id="w" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Code word">
+<button>Open</button><p id="msg" role="status"></p><div id="bar" style="height:7px;background:#2a252226;border-radius:4px;margin-top:6px;overflow:hidden"><i id="bari" style="display:block;height:100%;width:0;background:#f0c02f;transition:width .25s"></i></div></form>
+<script>
+(()=>{
+const NAME="povelitelnoe-en.html", SALT="8UrU9qphHWeur9XzUEkyFw==", ITER=600000, PASS='tr-pass';
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const f=document.getElementById('f'), w=document.getElementById('w'), msg=document.getElementById('msg'), bari=document.getElementById('bari');
+const load=async(file,onPart)=>{
+  const r=await fetch(file+'.bin',{cache:'no-cache'});if(!r.ok)throw new Error('net');
+  const total=+r.headers.get('content-length');
+  if(!onPart||!total||!r.body)return new Uint8Array(await r.arrayBuffer());
+  const reader=r.body.getReader(),parts=[];let got=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;onPart(Math.min(99,Math.round(got/total*100)))}
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+};
+const unseal=(key,box)=>crypto.subtle.decrypt({name:'AES-GCM',iv:box.subarray(0,12)},key,box.subarray(12));
+const importKey=raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+async function derive(word){
+  const norm=word.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+  const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(norm),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(SALT),iterations:ITER,hash:'SHA-256'},base,256));
+}
+async function show(raw,box){
+  const key=await importKey(raw);
+  let html=new TextDecoder().decode(await unseal(key,box));   /* wrong word throws here */
+  const media=[];
+  html=html.replace(/\b(src|poster)="([\w-]+\.(mp4|jpg|mp3))"/g,(m,attr,file,ext)=>{media.push([attr,file,ext]);return 'data-locked-'+attr+'="'+file+'"'});
+  document.open();document.write(html);document.close();
+  window.__trLoad=async file=>new Uint8Array(await unseal(key,await load(file)));   /* other files of this page (dictionary recordings) */
+  if(NAME==='index.html')document.addEventListener('click',e=>{   /* one-time pass: from the list to a lesson the word is not asked twice */
+    if(e.target.closest&&e.target.closest('a[href$=".html"]'))try{sessionStorage.setItem(PASS,btoa(String.fromCharCode(...raw)))}catch(x){}
+  },true);
+  const rank={jpg:0,mp3:1,mp4:2}, mime={jpg:'image/jpeg',mp3:'audio/mpeg',mp4:'video/mp4'};
+  const seen=new Set(), list=media.filter(([a,fl])=>{const k=a+fl;if(seen.has(k))return false;seen.add(k);return true}).sort((a,b)=>rank[a[2]]-rank[b[2]]);
+  const nodesOf=(attr,file)=>[...document.querySelectorAll('[data-locked-'+attr+'="'+file+'"]')];
+  const fetchBlob=async(file,ext,onPart)=>URL.createObjectURL(new Blob([await unseal(key,await load(file,onPart))],{type:mime[ext]}));
+  const small=list.filter(m=>m[2]!=='mp4'); let idx=0;   /* pictures and sound: four at a time, they appear as they arrive */
+  const worker=async()=>{for(;;){const m=small[idx++];if(!m)return;const [attr,file,ext]=m;try{const u=await fetchBlob(file,ext);nodesOf(attr,file).forEach(n=>n.setAttribute(attr,u))}catch(e){}}};
+  await Promise.all([worker(),worker(),worker(),worker()]);
+  for(const [attr,file,ext] of list.filter(m=>m[2]==='mp4')){
+    const node=nodesOf(attr,file)[0]; if(!node)continue;
+    const note=document.createElement('p');      /* video is downloaded whole, so say what is going on */
+    note.setAttribute('role','status');note.style.cssText='text-align:center;font-size:14px;margin:8px 0';
+    node.after(note);
+    const get=async()=>{
+      note.onclick=null;note.textContent='Loading the video…';
+      try{
+        const u=await fetchBlob(file,ext,part=>note.textContent='Loading the video… '+part+'%');
+        nodesOf(attr,file).forEach(n=>n.setAttribute(attr,u));
+        note.textContent='';
+      }catch(e){note.textContent='The video did not load. Tap here to try again.';note.onclick=get}
+    };
+    node.onerror=()=>note.textContent='The video cannot play here. Open this page in Safari or Chrome.';
+    get();
+  }
+}
+(async()=>{
+  let pct=0,waiting=false;
+  const upd=()=>{bari.style.width=pct+'%';if(waiting)msg.textContent=pct<100?'Loading the page… '+pct+'%':'Opening…'};
+  const pending=load(NAME,p=>{pct=p;upd()});pending.then(()=>{pct=100;upd()},()=>{});   /* the window shows at once, the page downloads meanwhile */
+  let pass=null;
+  try{localStorage.removeItem('tr-key');pass=sessionStorage.getItem(PASS);sessionStorage.removeItem(PASS)}catch(e){}
+  if(pass){f.hidden=false;w.style.display='none';f.querySelector('button').style.display='none';waiting=true;upd();if(pct===0)msg.textContent='Loading the page…';
+    try{await show(bytes(pass),await pending);return}catch(e){}
+    waiting=false;msg.textContent='';w.style.display='';f.querySelector('button').style.display=''}
+  f.hidden=false;w.focus();
+  f.onsubmit=async e=>{
+    e.preventDefault();if(!w.value.trim())return;
+    waiting=true;upd();if(pct===0)msg.textContent='Loading the page…';
+    let box;
+    try{box=await pending}catch(err){msg.textContent='The page did not load. Please refresh it.';return}
+    try{await show(await derive(w.value),box)}catch(err){msg.textContent='Wrong word.';waiting=false}
+  };
+})();
+})();
+</script></body></html>
